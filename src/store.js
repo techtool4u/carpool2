@@ -11,7 +11,7 @@ const eventListeners = new Set();
 const posListeners = new Set();
 
 // Kept on this phone only. Everything else is shared with the group.
-const LOCAL_FIELDS = ['me', 'settings', 'feed', 'seenEvents'];
+const LOCAL_FIELDS = ['me', 'settings', 'feed', 'seenEvents', 'setupDone'];
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -76,12 +76,24 @@ let livePos = null;   // the driver's latest position for the running trip
 let lastPosRow = null; // the last position row from the server (may arrive before the trip does)
 let posChain = Promise.resolve(); // keeps position uploads and deletes in order
 
+// An empty carpool, before the welcome screen (setupDone: false).
+function blank() {
+  return {
+    me: null, families: [], kids: [], places: [], trips: [], swaps: [], feed: [],
+    settings: { ...seed().settings }, activeTrip: null, doneTrips: {}, events: [], setupDone: false
+  };
+}
+
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return { events: [], doneTrips: {}, ...JSON.parse(raw) };
+    if (raw) {
+      const saved = JSON.parse(raw);
+      if (saved.setupDone === undefined) saved.setupDone = true; // saved by an older version: already set up
+      return { events: [], doneTrips: {}, ...saved };
+    }
   } catch (e) { /* storage blocked or bad JSON: start fresh */ }
-  return seed();
+  return blank();
 }
 
 function save() {
@@ -116,7 +128,36 @@ export function update(fn) {
   if (link && JSON.stringify(sharedPart(state)) !== before) queuePush(fn);
 }
 export const subscribe = (fn) => (listeners.add(fn), () => listeners.delete(fn));
-export function resetDemo() { state = seed(); save(); emit(); }
+export function resetDemo() { state = seed(); state.setupDone = true; save(); emit(); }
+
+// ---------- first start ----------
+const PALETTE = [
+  ['#F5B700', '#1B2430'], ['#1E40AF', '#FFFFFF'], ['#C2410C', '#FFFFFF'], ['#0F766E', '#FFFFFF'],
+  ['#7C3AED', '#FFFFFF'], ['#BE185D', '#FFFFFF'], ['#4D7C0F', '#FFFFFF'], ['#0369A1', '#FFFFFF']
+];
+
+// Adds a family and returns its id. Colors are picked so families look different.
+export function addFamily({ name, phone = '', car = '', seats = 5 }) {
+  const id = uid();
+  update((s) => {
+    const used = new Set(s.families.map((f) => f.color));
+    const [color, fg] = PALETTE.find(([c]) => !used.has(c)) || PALETTE[s.families.length % PALETTE.length];
+    s.families.push({ id, name: name.trim(), color, fg, car: car.trim(), seats: Number(seats) || 5, phone: phone.trim() });
+  });
+  return id;
+}
+
+// Starts an empty carpool with just this family.
+export function startNew(family) {
+  state = blank();
+  state.setupDone = true;
+  state.me = addFamily(family);
+  state.feed = [{ id: uid(), title: 'Welcome to Kidpool', body: 'Add your kids and places under Group, then your trips.', at: Date.now() }];
+  save(); emit();
+}
+
+// Back to the welcome screen (only when not in a shared group).
+export function startOver() { if (link) return; state = blank(); save(); emit(); }
 
 // ---------- sharing with the group ----------
 export const sharingAvailable = sync.configured;
@@ -314,6 +355,7 @@ export async function joinSharedGroup(code) {
   pending = [];
   applyShared(res.data);
   if (fam) state.me = fam.id;
+  state.setupDone = true;
   state.seenEvents = (state.events || []).map((e) => e.id);
   saveLink(); save();
   await connect();

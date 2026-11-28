@@ -60,6 +60,13 @@ let mineOnly = false;
 function route() {
   const [name, arg] = (location.hash.replace(/^#/, '') || 'today').split('/');
   if (cleanup) { cleanup(); cleanup = null; }
+  if (!S.get().setupDone) {
+    currentRoute = 'welcome';
+    $('#tabs').style.display = 'none';
+    viewWelcome($('#view'));
+    return;
+  }
+  $('#tabs').style.display = '';
   const fn = routes[name] || viewToday;
   currentRoute = routes[name] ? name : 'today';
   liveKey = '';
@@ -86,6 +93,48 @@ S.subscribe(() => {
 });
 const tripKey = (a) => (a ? `${a.tripId}|${a.date}|${a.driver}` : '');
 const isFormRoute = () => location.hash.startsWith('#trip');
+
+// ---------- Welcome (first start) ----------
+function viewWelcome(el) {
+  el.innerHTML = `
+    <header class="head" style="margin-top:24px"><div><div class="sub">Welcome to</div><h1 style="font-size:40px">Kidpool</h1></div>
+      <img src="./icon.svg" alt="" width="56" height="56" style="border-radius:14px"></header>
+    <p style="margin:0">Share school runs and class drop-offs with a few other families: whose turn it is, reminders, and where the car is during a trip.</p>
+    ${S.sharingAvailable ? `<button class="card welcome-choice" data-w-join>
+      <b>Join a carpool</b><span class="small muted">Another parent sent you an invite code.</span></button>` : ''}
+    <button class="card welcome-choice" data-w-new>
+      <b>Start a new carpool</b><span class="small muted">Set up your family, kids and trips, then invite the other families.</span></button>
+    <button class="btn block ghost" data-w-demo>Look around with demo data</button>`;
+  el.onclick = async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.hasAttribute('data-w-demo')) { S.resetDemo(); location.hash = '#today'; route(); }
+    if (b.hasAttribute('data-w-new')) familyForm('Your family', {}, (data) => { S.startNew(data); location.hash = '#group'; route(); toast('Now add your kids and places, then trips.'); });
+    if (b.hasAttribute('data-w-join')) {
+      const code = prompt('Type the invite code another parent sent you');
+      if (!code || !code.trim()) return;
+      toast('Joining…');
+      try {
+        const { familyId } = await S.joinSharedGroup(code);
+        P.scheduleTurnReminders();
+        location.hash = '#today'; route();
+        if (familyId) toast(`You’re in, as part of ${S.family(familyId)?.name}’s family.`); else whoAmISheet();
+      } catch (err) {
+        toast(err.message.includes('No group') ? 'No group has that code. Check it and try again.' : `Couldn’t join: ${err.message}`);
+      }
+    }
+  };
+}
+
+// Name / phone / car / seats form, used for a new family.
+function familyForm(title, f, onSave) {
+  formSheet(title, `
+    <div class="field"><label for="ff-name">Family name</label><input id="ff-name" name="name" class="input" value="${esc(f.name ?? '')}" placeholder="For example, Jessica or The Parkers" required></div>
+    <div class="field"><label for="ff-phone">Phone</label><input id="ff-phone" name="phone" type="tel" class="input" value="${esc(f.phone ?? '')}"></div>
+    <div class="two"><div class="field"><label for="ff-car">Car</label><input id="ff-car" name="car" class="input" value="${esc(f.car ?? '')}" placeholder="Toyota Sienna"></div>
+    <div class="field"><label for="ff-seats">Seats</label><input id="ff-seats" name="seats" type="number" min="2" max="9" class="input" value="${f.seats ?? 5}"></div></div>`,
+  (fd) => { const name = fd.get('name').trim(); if (name) onSave({ name, phone: fd.get('phone'), car: fd.get('car'), seats: fd.get('seats') }); });
+}
 
 // ---------- Today ----------
 function viewToday(el) {
@@ -448,7 +497,7 @@ function viewTripForm(el, id) {
         </div>
         <div class="field"><label for="f-name">Name</label><input id="f-name" class="input" value="${esc(draft.name)}" placeholder="For example, Swimming" required></div>
         <div class="field"><label for="f-place">Place</label>
-          <select id="f-place" class="input">${s.places.map((p) => `<option value="${p.id}" ${p.id === draft.placeId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}<option value="__new">Add a new place…</option></select>
+          <select id="f-place" class="input">${draft.placeId ? '' : '<option value="" selected>Choose a place…</option>'}${s.places.map((p) => `<option value="${p.id}" ${p.id === draft.placeId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}<option value="__new">Add a new place…</option></select>
         </div>
         <fieldset><legend>Kids</legend><div class="chips">
           ${s.kids.map((k) => `<button type="button" class="toggle-chip" data-kid="${k.id}" aria-pressed="${draft.kidIds.includes(k.id)}">${esc(k.name)}</button>`).join('')}
@@ -503,7 +552,7 @@ function viewTripForm(el, id) {
     sync();
     const err = $('#f-err', el);
     if (!draft.name.trim()) return (err.textContent = 'Give the trip a name.');
-    if (!draft.kidIds.length) return (err.textContent = 'Pick at least one kid.');
+    if (!draft.kidIds.length) return (err.textContent = S.get().kids.length ? 'Pick at least one kid.' : 'Add your kids under Group first.');
     if (!draft.days.length) return (err.textContent = 'Pick at least one day.');
     draft.name = draft.name.trim();
     S.update((st) => {
@@ -564,13 +613,13 @@ function viewGroup(el) {
   const s = S.get();
   el.innerHTML = `
     <header class="head">
-      <div><div class="sub">${s.families.length} families, ${s.kids.length} kids</div><h1>Our carpool</h1></div>
+      <div><div class="sub">${s.families.length} ${s.families.length === 1 ? 'family' : 'families'}, ${s.kids.length} ${s.kids.length === 1 ? 'kid' : 'kids'}</div><h1>Our carpool</h1></div>
     </header>
     <div class="field"><label for="me">I am</label>
       <select id="me" class="input">${s.families.map((f) => `<option value="${f.id}" ${f.id === s.me ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select>
     </div>
     <section class="section" aria-label="Families">
-      <h2>Families</h2>
+      <div class="row-between"><h2>Families</h2><button class="btn" data-add-fam>Add family</button></div>
       ${s.families.map((f) => `
         <article class="card trip">
           ${avatar(f)}
@@ -590,7 +639,7 @@ function viewGroup(el) {
       <div class="list">${s.places.map((p) => `<div class="li"><span>${esc(p.name)}</span><span class="small muted">${esc(p.note)}</span></div>`).join('')}</div>
     </section>
     ${shareSectionHTML()}
-    ${S.groupInfo() ? '' : '<button class="btn block" data-reset>Reset to demo data</button>'}`;
+    ${S.groupInfo() ? '' : '<button class="btn block ghost" data-start-over>Start over</button>'}`;
 
   el.onchange = (e) => { if (e.target.id === 'me') { S.update((st) => { st.me = e.target.value; }); S.registerPhone(); P.scheduleTurnReminders(); } };
   el.onclick = (e) => {
@@ -603,7 +652,8 @@ function viewGroup(el) {
     if (b.hasAttribute('data-invite')) shareInvite();
     if (b.hasAttribute('data-fam-invite')) shareFamilyInvite();
     if (b.hasAttribute('data-leave')) leaveGroup();
-    if (b.hasAttribute('data-reset') && confirm('Reset everything to the demo data? Your changes on this device will be lost.')) { S.resetDemo(); toast('Demo data restored.'); }
+    if (b.hasAttribute('data-add-fam')) familyForm('Add a family', {}, (data) => { S.addFamily(data); toast(`${data.name} added. Add them to trips under Schedule.`); });
+    if (b.hasAttribute('data-start-over') && confirm('Start over? Everything on this phone is erased and you go back to the welcome screen.')) { S.startOver(); location.hash = ''; route(); }
   };
 }
 
@@ -660,9 +710,17 @@ async function joinGroup() {
 function whoAmISheet() {
   const s = S.get();
   formSheet('You joined the group. Who are you?', `
-    <div class="field"><label for="wa-me">I am</label><select id="wa-me" name="me" class="input">${s.families.map((f) => `<option value="${f.id}" ${f.id === s.me ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></div>
-    <p class="small muted" style="margin:0">Your family isn’t listed? Pick any name, then edit it under Families.</p>`,
-  (fd) => { S.update((st) => { st.me = fd.get('me'); }); S.registerPhone(); P.scheduleTurnReminders(); });
+    <div class="field"><label for="wa-me">I am</label><select id="wa-me" name="me" class="input">${s.families.map((f) => `<option value="${f.id}" ${f.id === s.me ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}
+      <option value="__new">A new family (not in the list)</option></select></div>
+    <div class="field"><label for="wa-new">New family name</label><input id="wa-new" name="newName" class="input" placeholder="Only if you chose “A new family”"></div>`,
+  (fd) => {
+    let me = fd.get('me');
+    const newName = (fd.get('newName') || '').trim();
+    if (me === '__new' && !newName) { toast('Type your family name to add it.'); return whoAmISheet(); }
+    if (newName) me = S.addFamily({ name: newName });
+    S.update((st) => { st.me = me; }); S.registerPhone(); P.scheduleTurnReminders();
+    if (newName) toast(`Added ${newName}. Add your kids under Group.`);
+  });
 }
 
 async function shareInvite() {
