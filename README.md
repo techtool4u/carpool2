@@ -34,12 +34,11 @@ Without Supabase settings the app works as before, with data on each phone only.
 2. **SQL Editor › New query**: paste all of [`supabase/schema.sql`](supabase/schema.sql) and click **Run**.
 3. **Authentication › Sign In / Providers**: turn on **Allow anonymous sign-ins**. (Parents don't need accounts; the invite code is what lets a phone into a group, so share it only with the families.)
 4. **Project Settings › API** (or **Data API** / **API Keys**): copy the **Project URL** and the **anon public** key (or the **publishable** key). Both are meant to be public; the database rules in `schema.sql` protect the data.
-5. In this GitHub repository: **Settings › Secrets and variables › Actions › Variables** › add `SUPABASE_URL` and `SUPABASE_ANON_KEY` with those values.
-6. Run the workflows again (push a change or **Actions › Run workflow**). The new APK and web app have sharing turned on.
+5. Put them in `src/sync.js` (`DEFAULT_URL`, `DEFAULT_KEY`). This repository already has its project's values there. To use another project without editing code, set `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` in a `.env` file, or as the GitHub repository variables `SUPABASE_URL` / `SUPABASE_ANON_KEY` for the workflows.
 
 Free projects pause after about a week with no use (for example over summer break); unpause it in the Supabase dashboard.
 
-For local development, copy `.env.example` to `.env` and fill in the same two values.
+To try it on your computer: `npm install` then `npm run dev`, and open http://localhost:5173 . To test two phones on one computer, use two different browsers (or a normal and a private window): each one is a separate "phone".
 
 ## Run it locally
 

@@ -1,9 +1,12 @@
 // Talks to Supabase. Only store.js uses this module.
-// The project URL and public (anon / publishable) key come from the build:
-// VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY. Without them the app runs on this device only.
+// The Supabase project this app talks to. The URL and the publishable key are public by design
+// (they ship inside every copy of the app); the database rules in supabase/schema.sql protect the data.
+// VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY (a .env file or GitHub repository variables) override them.
+const DEFAULT_URL = 'https://zbxqwaxggpdjsysrqnjv.supabase.co';
+const DEFAULT_KEY = 'sb_publishable_BCXy7MVrsJqh8naCvQWpsg_6EXouY3e';
 
-const URL_ = import.meta.env.VITE_SUPABASE_URL;
-const KEY_ = import.meta.env.VITE_SUPABASE_ANON_KEY;
+const URL_ = import.meta.env.VITE_SUPABASE_URL || DEFAULT_URL;
+const KEY_ = import.meta.env.VITE_SUPABASE_ANON_KEY || DEFAULT_KEY;
 
 export const configured = Boolean(URL_ && KEY_);
 
